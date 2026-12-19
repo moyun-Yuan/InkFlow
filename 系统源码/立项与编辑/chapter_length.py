@@ -22,8 +22,12 @@ _POINT_TARGET = re.compile(
 )
 
 
-def chapter_length_notes(notes, *, target=profiles.SERIAL_CHAPTER_TARGET):
+def chapter_length_notes(notes, *, target=profiles.SERIAL_CHAPTER_TARGET, limits_only=False):
     replacement = KEEP_SCALE if target is None else f"正文目标约 {target} 字"
+    if limits_only:
+        # Engine templates also describe memory, outline and summary sizes.
+        # Only remove internal acceptance limits from those mixed instructions.
+        return _AUDIT_BAND.sub(replacement, notes)
     # One pass prevents re-matching the replacement. Do not run on quoted prose.
     def replace(match):
         prefix = match[1] or ""

@@ -235,6 +235,26 @@ class ChapterPolicyTests(TestCase):
                     self.assertIn("七字四加三", user)
                     self.assertNotIn("最多出现 2 次", user)
 
+    def test_ledger_size_is_independent_when_memory_is_requested_inline(self):
+        for mode in ("write", "revise"):
+            with self.subTest(mode=mode):
+                p = example()
+                if mode == "revise":
+                    p["chapters"][0].update(body=self.story, author_review="修正动作。",
+                                            author_review_hash=digest(self.story))
+                library = Mock(spec=["summaries"])
+                library.summaries.return_value = []
+                provider = Mock(spec=UsageProvider)
+                desk = Desk(library, provider, plot_checks=False, serial_length=True, track_usage=False)
+                provider.complete.side_effect = CapturedRequest
+                with self.assertRaises(CapturedRequest):
+                    desk._request_step(p, mode, 1, "本章2250字", "", "offline", "")
+                user = provider.complete.call_args.kwargs["user"]
+                self.assertIn("控制在 1,500 字内，不要把未来计划当作已发生事实", user)
+                self.assertNotIn("2250", user)
+                if mode == "revise":
+                    self.assertNotRegex(user, r"目标正文字符|本章目标字数|1,?650")
+
     def test_local_patch_keeps_the_quote_and_removes_old_size_goals(self):
         p = example()
         ch = p["chapters"][0]

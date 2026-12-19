@@ -6724,7 +6724,7 @@ class Desk:
                     tail += CHAPTER_TITLE_GUIDANCE + CHAPTER_TITLE_VARIETY_GUIDANCE
             if length_task:
                 prompt_data = _writer_instructions(prompt_data, prose_target)
-                task = chapter_length_notes(task, target=prose_target)
+                task = chapter_length_notes(task, target=prose_target, limits_only=True)
             system = MARKER_RULES if marked else NARRATIVE_RULES
             if (action in MARKER_ACTIONS or action == "review") and "已验收剧情证据" in prompt_data:
                 user = chapter_message(system, task+format_block, prompt_data, tail)
