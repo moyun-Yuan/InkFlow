@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#F2F4F7">
+    <script>
+        try {
+            if (localStorage.getItem("appearance") === "dark") {
+                document.documentElement.dataset.theme = "dark";
+                document.querySelector('meta[name="theme-color"]').content = "#0B0D12";
+            }
+        } catch { /* 存储不可用时默认白天模式 */ }
+    </script>
+    <style>
+        html { background: #F2F4F7; color-scheme: light; }
+        html[data-theme="dark"] { background: #0B0D12; color-scheme: dark; }
+    </style>
+    <title>墨韵 InkFlow · 社区版</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2314171F'/%3E%3Cstop offset='.45' stop-color='%23164D49'/%3E%3Cstop offset='1' stop-color='%230F766E'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='1' y='1' width='38' height='38' rx='10' fill='url(%23g)'/%3E%3Cpath d='M20 9c4 5 7.8 9.1 7.8 13.5a7.8 7.8 0 0 1-15.6 0C12.2 18.1 16 14 20 9z' fill='%23ffffff'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
+</head>
+<body>
+    <div class="ambient" aria-hidden="true">
+        <span class="ambient-orb orb-a"></span>
+        <span class="ambient-orb orb-b"></span>
+        <span class="ambient-orb orb-c"></span>
+    </div>
+
+    <header class="topbar">
+        <div class="topbar-start">
+            <button type="button" class="button quiet compact drawer-toggle" data-action="toggle-left-drawer" aria-label="展开作品与章节目录">
+                <svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>
+            </button>
+            <button type="button" class="brand" data-action="new" aria-label="墨韵 InkFlow 主页">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg class="brand-logo" viewBox="0 0 40 40" width="34" height="34">
+                        <defs><linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0" style="stop-color:var(--brand-1)"/><stop offset=".45" style="stop-color:var(--brand-2)"/><stop offset="1" style="stop-color:var(--brand-3)"/>
+                        </linearGradient></defs>
+                        <rect class="brand-tile" x="1" y="1" width="38" height="38" rx="10" fill="url(#brand-grad)"/>
+                        <path class="brand-drop" d="M20 9c4 5 7.8 9.1 7.8 13.5a7.8 7.8 0 0 1-15.6 0C12.2 18.1 16 14 20 9z"/>
+                        <path class="brand-wave" d="M13 24.4c2.4-1.9 4.8-1.9 7 0s4.6 1.9 7-.4"/>
+                    </svg>
+                </span>
+                <span class="brand-text">
+                    <span class="brand-name">墨韵</span>
+                    <span class="brand-en">InkFlow</span>
+                </span>
+            </button>
+            <span class="top-divider" aria-hidden="true"></span>
+            <div id="breadcrumb" class="breadcrumb" aria-live="polite"></div>
+        </div>
+
+        <div class="top-actions">
+            <span id="background-status" class="connection busy" role="status" hidden></span>
+            <span id="connection" class="connection">正在连接</span>
+            <span class="top-divider" aria-hidden="true"></span>
+            <button type="button" class="button quiet" data-action="import" aria-label="导入作品" title="导入作品">
+                <svg class="icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5V2.8M4.8 5.6 8 2.4l3.2 3.2M2.8 10.4v2a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-2"/></svg>
+                <span class="button-label">导入作品</span>
+            </button>
+            <button type="button" class="button quiet" data-action="open-models" id="nav-models-btn" aria-label="模型中心" title="模型中心">
+                <svg class="icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.6" y="4.6" width="6.8" height="6.8" rx="1.6"/><path d="M6.4 2.2v2.4M9.6 2.2v2.4M6.4 11.4v2.4M9.6 11.4v2.4M2.2 6.4h2.4M2.2 9.6h2.4M11.4 6.4h2.4M11.4 9.6h2.4"/></svg>
+                <span class="button-label">模型中心</span>
+            </button>
+            <button type="button" class="button quiet theme-button" data-action="theme" aria-label="夜间模式" title="切换夜间模式" aria-pressed="false"></button>
+            <button type="button" class="button quiet compact" id="exit-inkflow" title="关闭本机工作台" hidden>退出</button>
+        </div>
+    </header>
+
+    <div id="workbench" class="workbench">
+        <aside id="left" class="library" aria-label="作品及章节"></aside>
+        <div class="pane-resizer" data-resizer="left" role="separator" aria-orientation="vertical" aria-label="拖动调整左侧栏宽度" title="拖动调整宽度（双击还原）"></div>
+        <main id="center" class="center" aria-label="作品编辑区"></main>
+        <button type="button" id="drawer-scrim" class="drawer-scrim" data-action="close-drawers" aria-label="关闭侧栏" hidden></button>
+    </div>
+
+    <dialog id="import-file-dialog" aria-labelledby="import-file-title">
+        <form method="dialog">
+            <h2 id="import-file-title">导入作品</h2>
+            <label class="field"><span>JSON、TXT 或 Markdown</span>
+                <input id="browser-import" type="file" accept=".json,.txt,.md">
+            </label>
+            <div class="row"><button type="submit" class="button quiet">取消</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="import-scope" aria-labelledby="import-scope-title">
+        <form method="dialog">
+            <h2 id="import-scope-title">导入稿件</h2>
+            <label class="field"><span>作品类型</span><select name="work_type">
+                <option value="auto">自动识别</option><option value="novel">长篇小说</option><option value="short_story">短故事</option>
+            </select></label>
+            <label class="field"><span>完本状态</span><select name="completion">
+                <option value="auto">按原稿识别</option><option value="ongoing">未完稿</option><option value="complete">已完本</option>
+            </select></label>
+            <div class="row"><button class="button primary" value="import">导入</button><button class="button quiet" value="cancel">取消</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="command-palette" class="palette" aria-label="命令面板">
+        <div class="palette-box">
+            <div class="palette-head">
+                <svg class="icon" viewBox="0 0 16 16" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.2"/><path d="M10.4 10.4 13.5 13.5"/></svg>
+                <input id="palette-input" class="palette-input" type="text" placeholder="搜索作品、章节或命令" autocomplete="off" spellcheck="false" aria-label="搜索作品、章节或命令">
+                <kbd class="kbd">ESC</kbd>
+            </div>
+            <div id="palette-list" class="palette-list" role="listbox" aria-label="匹配结果"></div>
+        </div>
+    </dialog>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <aside id="operation-error" class="operation-error" aria-label="任务异常" hidden>
+        <strong role="alert" data-error-title></strong>
+        <button type="button" class="button compact quiet" data-action="dismiss-operation-error">关闭</button>
+        <details>
+            <summary>展开错误详情</summary>
+            <p data-error-detail></p>
+            <button type="button" class="button compact quiet" data-action="open-diagnostics">查看运行日志</button>
+        </details>
+    </aside>
+</body>
+</html>
