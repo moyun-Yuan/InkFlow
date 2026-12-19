@@ -1068,6 +1068,8 @@ class NativeServices:
                 if fix.get("kind")=="title":
                     title=line(fix.get("title"),"章名",120)
                     if title and title!=c["title"]:
+                        import chapter_titles
+                        chapter_titles.mark_manual(c)
                         c["title"]=title
                         changed+=1
                 elif fix.get("kind")=="para":
@@ -1094,8 +1096,9 @@ class NativeServices:
             require_chapter_writable(c)
             rows.append({"章":c["number"],"现章名":c["title"],"正文开头":clip(c["body"],600),
                          "章纲":clip(c["outline"],400)})
+        import chapter_titles
         reply=self.ask("这些章节重名了。请为每章重拟章名。"+CHAPTER_TITLE_GUIDANCE+"按章节号返回。",
-                       {"重名章节":rows,"全书已有章名":[c["title"] for c in p["chapters"]]},
+                       {"章名风格":chapter_titles.style_context(p),"重名章节":rows,"全书已有章名":[c["title"] for c in p["chapters"]]},
                        {"titles":[{"number":0,"title":"新章名"}]}, operation="重取章名")
         seq=reply.get("titles")
         if not isinstance(seq,list):

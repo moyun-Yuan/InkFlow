@@ -150,6 +150,8 @@ def retitle_generated_chapters(chapters, generated, suggestions=None):
                 serial += 1
         if ending_title(previous) == previous and previous:
             candidate = ending_title(candidate)
+        if ch.get("generated_title") == previous:
+            ch["generated_title"] = candidate
         ch["title"] = candidate
         used.add(chapter_title_key(candidate))
         changes.append({"number": number, "previous_title": previous, "title": candidate})

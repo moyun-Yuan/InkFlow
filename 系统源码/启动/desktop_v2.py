@@ -649,9 +649,10 @@ class Bridge:
                 "请为每一章重拟独立章名。"+CHAPTER_TITLE_GUIDANCE+
                 "禁止使用（上）（下）（中）或(1)(2)后缀。"
             )
+            import chapter_titles
             res=engine.ask(
                 task, {"书名":project.get("title",""), "待改标题章节":items,
-                       "全书已有章名":[c["title"] for c in project["chapters"]],
+                       "章名风格":chapter_titles.style_context(project),
                        "全书已有章名":[c["title"] for c in project["chapters"]]},
                 {"titles":[{"chapter":1,"title":"独立新章名"}]},
                 limit=2500, operation="重写独立章名", model=args.get("model"),
@@ -672,6 +673,7 @@ class Bridge:
                         ch=current["chapters"][n-1]
                         new_t=title_map.get(n) or submission_review.SPLIT_TITLE_RE.sub("",ch.get("title","")).strip() or f"风波再起"
                         if new_t != ch.get("title",""):
+                            chapter_titles.mark_manual(ch)
                             ch["title"]=new_t
                             changed+=1
                 saved=self._save_current(engine, current)
@@ -683,7 +685,7 @@ class Bridge:
             "hook_tail_overlap":"在保留章尾事件和下一章承接的情况下，改掉与近章重复的措辞和意象。",
             "dangerous_tutorial":"彻底删改本章中任何具体配方配比、步骤参数、原料制作或危险品实操教程，改为高度概括的结果或情节推进描写，确保100%内容安全合规，保留其余主线剧情与钩子。",
             "safety_manufacture":"将已定位处的危险操作细节概括为故事结果，保留必要的因果。",
-            "short_chapters":f"在严格保留原情节因果与人物设定的前提下，补足现场动作博弈细节、情绪反应与高质量人物交锋对白。正文目标约 {profiles.SERIAL_CHAPTER_TARGET} 字，避免注水或重复解释。",
+            "short_chapters":f"在严格保留原情节因果与人物设定的前提下，补足现场动作博弈细节、情绪反应与高质量人物交锋对白。正文目标约 {profiles.SERIAL_EXPANSION_TARGET} 字，避免注水或重复解释。",
             "opening_dialogue":"只在已定位处加强现场人物交锋，把确有必要的交代转入自然对白。",
             "consec_low_dialogue":"减少大段平铺直叙的旁白交代，把关键博弈与信息传递改写为带潜台词的人物对白与即时动作反应，将本章对白占比提升至 25% 以上。",
             "tech_manual_bloat":"删除或大幅压缩说明书式的技术参数罗列与科普原理讲解，改为主角在高压危机现场的直观操作动作、生死取舍与对手震惊反应，保持强爽感与可读性。",

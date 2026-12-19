@@ -357,7 +357,7 @@ class MockProvider:
             return self._call("short_story_seed",None,_payload(user,"\n资料："),lambda:{
                 "titles":["封存前的最后一张回执","交接单上的旧签名"],"genre":"都市悬疑","viewpoint":"third",
                 "premise":"档案员姜禾发现物资交接记录与实物不符。她以自己签字担责换取复核，查出原始存根并让当事人当众说明经过。最后原件归档，姜禾承担提前外借的责任，失去晋升机会，换来仓库重新开放。"})
-        if user.startswith("【超长章临时提纲】"):
+        if user.startswith(("【篇幅调整临时提纲】", "【超长章临时提纲】")):
             data=_payload(user,"\n作品资料：\n")
             number=data["本章"]["number"]
             return self._call("length_replan",number,data,lambda:{"outline":_outline(number)})

@@ -336,7 +336,19 @@ def local_issues(project):
 
 
 def _catalogue_monotony(written):
-    if len(written) < 15:
+    # A short run is meaningful even before there is enough data for percentages.
+    seven, run, longest = [], [], []
+    for chapter in sorted(written, key=lambda c: c["number"]):
+        title = TITLE_PREFIX_RE.sub("", (chapter.get("title") or "").strip()).strip()
+        number = chapter["number"]
+        if re.fullmatch(r"[\u3400-\u9fff]{7}", title):
+            seven.append(number)
+            run = run + [number] if run and run[-1] + 1 == number else [number]
+            if len(run) > len(longest):
+                longest = run
+        else:
+            run = []
+    if len(written) < 15 and len(longest) < 6:
         return None
     comma_chapters = []
     term_chapters = {}
@@ -353,10 +365,16 @@ def _catalogue_monotony(written):
                       key=lambda item: (-len(item[1]), item[0]))
     details = []
     flagged = set()
-    if len(comma_chapters) * 100 > 65 * len(written):
+    if len(written) >= 15 and len(seven) * 100 > 55 * len(written):
+        details.append(f"七字无标点章名占 {len(seven) / len(written):.1%}")
+        flagged.update(seven)
+    if len(longest) >= 6:
+        details.append(f"第 {longest[0]}–{longest[-1]} 章连续 {len(longest)} 章使用七字无标点章名")
+        flagged.update(longest)
+    if len(written) >= 15 and len(comma_chapters) * 100 > 65 * len(written):
         details.append(f"逗号两段式 {len(comma_chapters) / len(written):.1%}")
         flagged.update(comma_chapters)
-    if repeated:
+    if len(written) >= 15 and repeated:
         details.append("复读词 " + "、".join(f"「{term}」{len(nums)} 章" for term, nums in repeated[:6]))
         flagged.update(n for _, nums in repeated for n in nums)
     if details:

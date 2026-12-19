@@ -2020,7 +2020,7 @@ def review_prompt(p, number, body, total, *, quality=False, guidance=None, seria
             "确定串名时引用含错名的原句和正确角色名，不确定则仅提示。核对同一人物在本章的两次抵达、"
             "门被毁后又被推开、比赛已结束又要开始等可疑重演，排除回忆、折返、另件及不同赛程。"
             "前后同一环节的明确冲突给出两处原文。材质、叫法或动线有歧义时只提示核查。"
-            "核对章名核心数字、时间与实际结果，百亿与十亿不可混同；不符时优先给出忠于正文的suggested_title。"
+            "核对章名核心数字、时间与实际结果，百亿与十亿不可混同；单纯章名不符不改正文，不计入剧情阻断项。"
             "核实第一屏冲突与兑现，清单灌水、AI总结腔和说教标注具体跳读原句。必须检查本书题材和核心承诺是否推进，避免多章重复同一种剧情功能；未覆盖范围不等于已经检查。"
             "本章完整正文已按顺序拆句编号在「本章原文编号」中，优先把对应的 B 编号直接填入 quote（例如 B12），程序会还原为原句。"
             "也可填逐字原文，4至240字，不要自行改写引文。source_ids只能引用提供的历史事实ID。"
@@ -2103,6 +2103,8 @@ def review_prompt(p, number, body, total, *, quality=False, guidance=None, seria
         task+=("\n对照同批两章正文检查衔接及整体进展，尤其核对前一章最后造成的压力或结果。自然转场、有效蓄势、同一冲突的升级允许 setup 或 progress。"
                "仅在有充分依据说明章尾形成的压力、选择或结果被无故丢掉，或者本章复演同一个冲突且局面未变时，填 stalled。"
                "previous_ref 必须来自同批前一章编号表，candidate_ref 来自本章编号表。找不到两边依据时填 unverified。")
+    import chapter_titles
+    task += chapter_titles.review_instructions(p, c, material, shape)
     task += ("\n生成前逐条确认引文编号。facts、threads、events只写编号表能直接证实的条目；"
              "找不到编号的可选提取项请省略。已经发现的剧情矛盾必须保留在issues。"
              "\n输出JSON结构：" + packed(shape))
@@ -2551,6 +2553,8 @@ def validate(p, number, body, value, *, quality=False, finale=False, omit_unprov
     functions=value.get("plot_functions",[])
     if not isinstance(functions,list) or len(functions)>4 or any(not isinstance(t,str) or not 1<=len(t)<=30 for t in functions):
         raise AuditError("剧情功能标签格式无效")
+    import chapter_titles
+    title_advice = chapter_titles.advice(p, p["chapters"][number - 1], value, spans)
     raw_sug_title = value.get("suggested_title")
     suggested_title = ""
     if isinstance(raw_sug_title, str) and raw_sug_title.strip():
@@ -2581,6 +2585,7 @@ def validate(p, number, body, value, *, quality=False, finale=False, omit_unprov
                     (not reader or reader.get("grade")=="unverified") else {}) | (
                 {"pair_pacing":pair} if pair else {}) | (
                 {"texture_flags":texture_flags} if texture_flags else {}) | (
+                {"title_advice":title_advice} if title_advice else {}) | (
                 {"suggested_title":suggested_title} if suggested_title else {}) | (
                 {"unchanged_witnesses":unchanged} if unchanged else {})
 
@@ -3006,7 +3011,7 @@ def repair_notes(receipt, *, findings=None):
                       if hooks else "")
     return (REPAIR_MARKER + "\n只修复有证据的问题，保留已成立的冲突、人物选择和本章路标。"
             "不得倒改旧章或世界规则来让错误成立；不凭空补新能力。修改须自然融入场景，"
-            "不要写解释性补丁或修订说明。保持目标字数、无空行；必须输出完整的修订正文。\n"
+            "不要写解释性补丁或修订说明。保持原有节奏，不留空行，必须输出完整的修订正文。\n"
             + hook_instruction + packed(writing_findings(blockers)))
 
 

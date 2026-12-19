@@ -975,27 +975,16 @@ def build_chapter_local_patch(body, issues, edit_scope="paragraph", *, allow_tai
     return included, {"basis": digest(body), "spans": anchors, "scope": edit_scope}
 
 
-_AUDIT_LENGTH_BAND = re.compile(
-    r"(?:1[,，]?800\s*(?:字\s*)?(?:[–—~～－\-]|至|到)\s*3[,，]?600"
-    r"|1[,，]?850\s*(?:字\s*)?(?:[–—~～－\-]|至|到)\s*2[,，]?(?:550|700))\s*(?:字)?"
-)
-
-
 def writing_findings(findings):
-    """Translate acceptance feedback into the author-facing writing target. Keep cited prose literal."""
-    result = []
-    for issue in findings:
-        row = dict(issue)
-        for key in ("reason", "fix"):
-            value = row.get(key)
-            if not isinstance(value, str):
-                continue
-            if row.get("kind") == "word_count" and _AUDIT_LENGTH_BAND.search(value):
-                row[key] = f"本章篇幅需要调整。按 {profiles.SERIAL_CHAPTER_TARGET} 字目标修订并保留已成立的剧情。"
-            elif re.search(r"字数|篇幅|单章验收|正文长度|目标区间", value):
-                row[key] = _AUDIT_LENGTH_BAND.sub(f"约 {profiles.SERIAL_CHAPTER_TARGET} 字", value)
-        result.append(row)
-    return result
+    """Preserve direct quotes. Old size feedback must not drive a story rewrite."""
+    from chapter_length import KEEP_SCALE, writer_instructions
+    rows = writer_instructions({"审核意见":list(findings)}, None)["审核意见"]
+    for row in rows:
+        if row.get("kind") == "word_count":
+            for field in ("reason", "fix"):
+                if field in row:
+                    row[field] = "篇幅由独立流程校验。" + KEEP_SCALE + "。"
+    return rows
 
 
 def local_patch_prompt(project, chapter, edit, *, feedback=None):
@@ -1017,7 +1006,7 @@ def local_patch_prompt(project, chapter, edit, *, feedback=None):
           "标为连续段落的范围要整体承接动作和对话，保留没有问题的段落内容。"
           "不得把前文或后文的锚点重复写入替换稿。禁止自行添加转场标记。"
           "涉及连续数个场景时按原顺序各自填写。确认意见不适用时返回空 patches。"
-          "省掉重复解释，避免把正文改写成梗概。按本章目标控制篇幅。"
+          "省掉重复解释，避免把正文改写成梗概。沿用原稿篇幅和节奏，不为凑字数增删。"
           if has_window else
           "【局部改稿】按选定范围连贯改写整个场景。仅可使用已给的 id，replacement 是该场景替换后的全部正文。"
           "前文和后文仅用于衔接，保留进场时正在发生的动作、人物所知和谁在场，"
@@ -1025,25 +1014,26 @@ def local_patch_prompt(project, chapter, edit, *, feedback=None):
           "除非意见明确要求改变相应事实。用完整动作、对白和反应推进场景。"
           "仅使用系统提供的边界，标为段落的范围只改该段。禁止自行添加转场标记。"
           "涉及连续数个场景时按原顺序各自填写。确认意见不适用时返回空 patches。"
-          "省掉重复解释，避免把正文改写成梗概。按本章目标控制篇幅。"
+          "省掉重复解释，避免把正文改写成梗概。沿用原稿篇幅和节奏，不为凑字数增删。"
           if continuous else
           "【局部改稿】只输出为解决具体审读意见所需的段落替换。仅可使用已给的 id，"
           "replacement 是该段替换后的文字，保留段落内无关内容、人物动机、故事事实和叙述节奏。"
           "删除确有问题的整段填空字符串。确认意见不适用时返回空 patches。"
           "不要返回整章，不要添加标题、解释或未授权的场景。"
-          "按本章目标控制篇幅。")
+          "沿用原稿篇幅和节奏，不为凑字数增删。")
     from editorial_profiles import is_female_cp_romance
     feedback = feedback or edit.get("patch_review_feedback")
     if isinstance(feedback, str) and feedback:
         feedback = [{"reason": clip(feedback,2400)}]
-    return task,{"章号":chapter["number"],"章节标题":chapter["title"],
+    from chapter_length import writer_instructions
+    return task,writer_instructions({"章号":chapter["number"],"章节标题":chapter["title"],
                  "改稿范围":PATCH_LABELS["window"] if has_window else "场景" if continuous else "段落",
                  "选中段落":anchors,"审核意见":writing_findings(edit["audit_findings"]),
-                 "正文实测字数":count(body),"本章目标字数":profiles.SERIAL_CHAPTER_TARGET,
+
                  "作者全书正文限制":project.get("prose_rules") or {},
                  "作者本章正文限制":chapter.get("prose_rules") or {},
                  **({"复核反馈":writing_findings(feedback)} if feedback else {}),
-                 **({"亲密戏尺度":"鼓励氛围、脸红、肢体贴近与点到即止吻戏留白，脖子以下零露骨描写。"} if is_female_cp_romance(project) else {})}, \
+                 **({"亲密戏尺度":"鼓励氛围、脸红、肢体贴近与点到即止吻戏留白，脖子以下零露骨描写。"} if is_female_cp_romance(project) else {})}, None), \
            {"patches":[{"id":anchors[0]["id"],"replacement":"所选范围替换后的正文"}]}, 6500 if continuous else 4800
 
 
@@ -2336,6 +2326,8 @@ def apply_batch_replace(
             if not title_new:
                 raise Problem(f"第 {num} 章替换后章名会变为空白，已阻止写入。")
             total_matches += title_old.count(old)
+            import chapter_titles
+            chapter_titles.mark_manual(ch)
             ch["title"] = title_new
             ch_changed = True
 

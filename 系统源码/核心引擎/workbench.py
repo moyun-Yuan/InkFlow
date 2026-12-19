@@ -15,6 +15,8 @@ from math import ceil
 from pathlib import Path
 
 from channel_style import is_male, ending_rule, required_ending_rule
+import chapter_titles
+from chapter_length import KEEP_SCALE, chapter_length_notes, writer_instructions as _writer_instructions
 from creative_direction import (MALE_OPENING_BEATS, ABILITY_DESIGN_RULE, CHAPTER_OUTLINE_DETAILS, CHAPTER_TITLE_GUIDANCE,
                                 HE_ENDING_RULE, OPENING_BEATS, SERIAL_OUTLINE_LENGTH,
                                 SERIAL_OUTLINE_REWRITE_BAND, SERIAL_OUTLINE_REWRITE_THRESHOLD,
@@ -62,8 +64,7 @@ MAX_GENERATED_CHAPTER_WORDS = 3500
 MACRO_REVIEW_STEPS = ("macro_submission_scan", "macro_submission_confirm")
 SERIAL_JOBS = {"daily_serial", "finish_work"}
 CHAPTER_TITLE_VARIETY_GUIDANCE = (
-    "章名禁止连续 3 章使用逗号两段式。连同已有章名检查任意相邻 10 章，同一核心动词或意象词最多出现 2 次。"
-    "用本章特有的行动、物件、地点或抉择取名。"
+    "章纲阶段先拟暂定章名。以当章看点为准，写完正文后再核对细节，不要为了迁就暂定名改变事件。"
 )
 
 
@@ -1600,6 +1601,16 @@ def state_table(p, upto=None, limit=12):
     return rows[:limit]
 
 
+def _prose_target(action):
+    if action in {"write", "redraft", "outline", "fill_outline", "redraft_outline", "length_replan"}:
+        return profiles.SERIAL_CHAPTER_TARGET
+    if action == "compress":
+        return profiles.SERIAL_CHAPTER_FIT_TARGET
+    if action == "polish":
+        return profiles.SERIAL_POLISH_TARGET
+    return None
+
+
 def chapter_context(p, no, action=None):
     cs = p["chapters"]
     prior = [c for c in cs[:no - 1] if c["body"].strip()]
@@ -1627,7 +1638,7 @@ def chapter_context(p, no, action=None):
                                 for c in cs[no:no + 2]],
         "附近的伏笔锚点": anchors_context(p, max(1, no-1), no+2),
         "本章之前已确认的人物状态":cast_prompt_context(p,no-1,mentions),
-        "目标正文字符": profiles.SERIAL_CHAPTER_TARGET,
+        **({"目标正文字符": target} if (target := _prose_target(action)) is not None else {}),
         "预计终章": not serial_pacing.running(p) and no == planned_count(p),
     }
     ctx["已验收剧情证据"] = plot.context(p,no,mentions)
@@ -1845,7 +1856,7 @@ def build_prompt(p, action, count_or_chapter, notes="", *, include_memory=True, 
         previous_outlines = p["chapters"][-10:]
         recent_start = start - 2
         if frequent:=serial_stage_review.repeated_title_actions(previous_outlines):
-            task += "近章反复使用了“"+"、".join(frequent)+"”，本批改用本章独有的物件、抉择或其他动作取名。"
+            task += "近章反复使用了“"+"、".join(frequent)+"”，可从本章独有的物件、抉择或其他动作取名，剧情需要时允许复用。"
         data = book_context(p) | {"上批章纲": [{"章": c["number"], "标题": c["title"],
                 "章纲": clip(c["outline"], 1400 if c["number"] >= recent_start else 650)} for c in previous_outlines],
                 "已有章名（不可重复）": [clip(c["title"],80) for c in p["chapters"] if c["title"]][-80:],
@@ -1924,7 +1935,8 @@ def build_prompt(p, action, count_or_chapter, notes="", *, include_memory=True, 
         data["作者本章正文限制"]=prose_rules(ch)
         long_form_rules = (profiles.LONG_CHAPTER_OUTLINE_MIN_GUIDANCE + "\n" + profiles.fanqie_serial_beats(p)
                            if not short_story.is_story(p) else "")
-        return ("【超长章临时提纲】只给本章一份供重写使用的临时提纲。"+SERIAL_OUTLINE_LENGTH+long_form_rules+
+        return ("【篇幅调整临时提纲】只给本章一份供重写使用的临时提纲。"
+                f"按正文目标约 {profiles.SERIAL_CHAPTER_TARGET} 字规划。"+SERIAL_OUTLINE_LENGTH+long_form_rules+
                 f"依次列明本章必须发生的事件、{'主角的选择与战果' if male else '主角的选择与代价'}、关键证据和章尾的接续点。"
                 "把同一目的下的动作合并，略去重复铺垫与不影响因果的细节。"
                 "以已验收事实为准，后续章纲只用于衔接。不要改变已有章号、终局、角色和物件的已知状态。"
@@ -1951,7 +1963,7 @@ def build_prompt(p, action, count_or_chapter, notes="", *, include_memory=True, 
             shape["title"] = "新的独立章名，不加章序"
             data["旧名和近十章标题（勿重复）"] = [row["title"] for row in p["chapters"][max(0, ch["number"]-11):ch["number"]]]
             if frequent:=serial_stage_review.repeated_title_actions(p["chapters"][:ch["number"]-1]):
-                data["近章重复动词及章次（新章名请避开）"]=frequent
+                data["近章重复动词及章次（仅供参考）"]=frequent
         if serial_length:
             task += SERIAL_OUTLINE_LENGTH + f"按正文目标约 {profiles.SERIAL_CHAPTER_TARGET} 字规划。"
         if serial_length and not ch["body"].strip():
@@ -2084,7 +2096,7 @@ def build_prompt(p, action, count_or_chapter, notes="", *, include_memory=True, 
         ch_scene = profiles.infer_scene_type(ch, prof)
         task = ("仅改文字表达，保留剧情事件、证据、角色动机、关系、视角、时间顺序、伏笔和结尾。"
                 "内容必须完整：所有场景、关键对白、章尾钩子都要保留，结尾不许删。"
-                f"输出完整正文，目标约 {profiles.SERIAL_CHAPTER_TARGET} 字。" + instructions + "\n"
+                f"输出完整正文，目标约 {_prose_target(action)} 字。" + instructions + "\n"
                 + profiles.prompt_profile_brief(p, ch["number"], ch_scene, stage="repair", include_length=False) + "\n"
                 + rules_prompt + profiles.prose_rules_text(p))
         return task, data, {"body":"编辑后的完整正文"}, min(28000,max(2500,count(ch["body"])*2))
@@ -2111,7 +2123,7 @@ def build_prompt(p, action, count_or_chapter, notes="", *, include_memory=True, 
                 "已经合适的段落直接保留。输出修订后的完整正文，不能省略未改段落。\n"
                  + profiles.prompt_profile_brief(p, ch["number"], ch_scene, stage="revise",
                                                  include_length=False) + "\n"
-                + f"本章目标 {profiles.SERIAL_CHAPTER_TARGET} 字。" + rules_prompt + prose_rules_str
+                + KEEP_SCALE + "。" + rules_prompt + prose_rules_str
                 + (MEMORY_RULES + CAST_RULES if include_memory else ""))
         if "author_review" in ch or edit:
             task += "本章审阅意见已由作者亲自确认，以此为本轮改稿清单，别自行扩大改稿范围。"
@@ -2126,7 +2138,7 @@ def build_prompt(p, action, count_or_chapter, notes="", *, include_memory=True, 
                 data["定点修补复核反馈"] = writing_findings(edit["patch_review_feedback"])
         out_shape = ({"body":"修订后完整正文", "summary":"本章记忆", "continuity":"更新后的连续性账本"} | CAST_SHAPE
                      if include_memory else {"body":"修订后完整正文"})
-        return task, data, out_shape, 28000
+        return task, _writer_instructions(data, None), out_shape, 28000
     if action == "refresh":
         return "只根据实际正文更新本章记忆。" + MEMORY_RULES + CAST_RULES, data, {
             "summary": "本章记忆", "continuity": "更新后的账本"} | CAST_SHAPE, 5700
@@ -2257,45 +2269,6 @@ def merge_master_expansion(p, plan, additions):
     if issue := plan_coverage(p, expanded):
         raise Problem(issue)
     return expanded
-
-
-_CHAPTER_LENGTH_DIRECTIVE = re.compile(
-    r"(第\s*\d+\s*章|本章|每章|单章|章均)(?:正文)?"
-    r"(?:目标|篇幅|字数|控制|扩写|写到|写至|写|约|为|在|至少|不超过|以内|[：:=\s])*"
-    r"\d[\d,，]*(?:\s*[-–—~～至到]\s*\d[\d,，]*)?\s*字"
-)
-_AUDIT_BAND_IN_NOTE = re.compile(
-    r"(?:要求|验收范围|目标区间|成稿须在|需在|目标字数)[\s：:]*"
-    r"(?:1[,，]?800\s*[-–—~～至到]\s*3[,，]?600|1[,，]?850\s*[-–—~～至到]\s*2[,，]?(?:550|700))\s*字"
-)
-
-
-def chapter_length_notes(notes, *, target=profiles.SERIAL_CHAPTER_TARGET):
-    """Keep legacy chapter instructions from passing a second length target to the writer."""
-    length = f"正文目标约 {target} 字"
-    single = _CHAPTER_LENGTH_DIRECTIVE.sub(lambda m: f"{m[1]}{length}", notes)
-    return _SERIAL_LIMIT_NOTE.sub(length, _AUDIT_BAND_IN_NOTE.sub(length, single))
-
-
-# Remove length directives in legacy author instructions. Do not alter story facts.
-_SERIAL_LIMIT_NOTE = re.compile(
-    r"(?:正文|篇幅|字数|成稿|本章|每章|单章|验收|合格|允许|要求|控制|目标|限定|限制|范围|区间|上下限|在|为|须|应|需|约|[：: ])*"
-    r"(?:(?:1[,，]?800\s*字?\s*[-–—~～至到]\s*2[,，]?700)|"
-    r"(?:上限|下限|最多|最少|最低|最高|不超过|不少于|不得超过|不得低于|至少)\s*[为：: ]*\s*(?:1[,，]?800|2[,，]?700))"
-    r"\s*字"
-)
-
-
-def _writer_instructions(data, target):
-    """Clean only instructions, never rewrite the manuscript or serialized JSON."""
-    clean = dict(data)
-    for key in ("作者全书正文限制", "作者本章正文限制", "本章大纲", "本章章纲", "本次补充要求", "选题约束"):
-        value = clean.get(key)
-        if isinstance(value, dict) and isinstance(value.get("guidance"), str):
-            clean[key] = value | {"guidance": chapter_length_notes(value["guidance"], target=target)}
-        elif isinstance(value, str):
-            clean[key] = chapter_length_notes(value, target=target)
-    return clean
 
 
 def requested_chapter_words(notes, number):
@@ -2928,6 +2901,8 @@ class Desk:
                     if prose_rules(c)!=rules:
                         c["review_hash"] = ""
                         c["prose_rules"]=rules
+                if title != c["title"]:
+                    chapter_titles.mark_manual(c)
                 c.update(title=title,outline=outline,body=text,status=status)
                 if fresh_review!=current_review or patch.get("confirm_review") is True:
                     if patch.get("confirm_review") is True and not (fresh_review.strip() and text.strip()):
@@ -3073,6 +3048,7 @@ class Desk:
                     raise Problem("章名不能为空。")
                 c = require_chapter(p, body.get("chapter"))
                 require_chapter_writable(c, {"title":title})
+                chapter_titles.mark_manual(c)
                 c["title"] = title
             elif section == "revert_revision":
                 c = require_chapter(p, body.get("chapter"))
@@ -4379,7 +4355,7 @@ class Desk:
                 title_suggestions={}
                 if (not skip and error is None and action=="outline" and not job.get("preview")
                         and job["state"]=="running"):
-                    title_suggestions=self._suggest_duplicate_titles(p["chapters"]+result,result,key,model,thinking)
+                    title_suggestions=self._suggest_duplicate_titles(p["chapters"]+result,result,key,model,thinking,project=p)
                 with self.lock:
                     self.authorize()
                     latest=self._current_step_project(job) if self.durable_steps else self.library.read(pid)
@@ -5956,17 +5932,17 @@ class Desk:
             +"保持其他段落、叙事和章尾承接。若涉及人称或引号，逐处辨认说话人，"
             "对白保留原话和自称，补齐成对的中文引号。仅修正旁白中的视角错误。"
             f"最多编辑 {max_paragraphs} 段。需要补动作或因果时，删减同场重复交代腾出篇幅。"
-            f"候选现有{count(body)}字，最多净增{max(0,hi-count(body))}字。只改人称和引号时保留所有姓名。"
+            "沿用原稿篇幅和节奏，只改人称和引号时保留所有姓名。"
             "一次处理全部漏标台词、误用人称，称呼或命令也要检查。不得改换原有姓名和物品名。"
             "把前文事实落实到行动，避免用新设定解释矛盾。只返回 JSON "
             '{"patches":[{"id":"P1","replacement":"该段替换后的完整正文"}]}。'
             "\n作品资料：\n"+boxed(_writer_instructions({
-                "章号":number,"章节标题":chapter["title"],**canon_context(p),"目标正文字符":profiles.SERIAL_CHAPTER_TARGET,
+                "章号":number,"章节标题":chapter["title"],**canon_context(p),
                 "选中段落":[{"id":span["id"],"原文":span["text"]} for span in spans],
                 "审核意见":findings,
                 **({"本次补充要求":notes,"保留事实":receipt["facts"]} if reader_target else {}),
                 "作者全书正文限制":prose_rules(p),"作者本章正文限制":prose_rules(chapter),
-            }, profiles.SERIAL_CHAPTER_TARGET))
+            }, None))
         )
         value = self._plot_json(job,prompt,key,model,thinking,charges,lambda result:result,checkpointing=True)
         rows = value.get("patches") if isinstance(value,dict) else None
@@ -6013,18 +5989,17 @@ class Desk:
 
         if not repair_body:
             chapter=require_chapter(p,number)
-            target=profiles.SERIAL_CHAPTER_TARGET
+            target=profiles.SERIAL_CHAPTER_TARGET if rebuilding else None
             data=writing_context(p,chapter_context(p,number),number,candidate=draft["body"]) | {"待修完整正文":draft["body"],
                      "作者全书正文限制":prose_rules(p),"作者本章正文限制":prose_rules(chapter),
-                     "本次补充要求":chapter_length_notes(notes),"目标正文字符":target,
+                     "本次补充要求":chapter_length_notes(notes, target=target),"目标正文字符":target,
                      "本书的场景写法":editorial_direction(p)}
             if followup:
                 data["原审核必须逐项处理的意见"]=followup
             approach=("这次从本章章纲另拟一版完整正文。可以重新安排场景和行动顺序来解决反复不过的矛盾；"
                       "已提交的前文章节和已验收事实仍为约束。" if rebuilding else "")
             if length_failure:
-                length_feedback = ("上一轮返修稿篇幅未通过复核。" if novel_serial
-                                   else f"上一轮未达到字数要求：{length_failure}。")
+                length_feedback = "上一轮返修稿篇幅未通过复核。"
                 approach += length_feedback + "以原候选为底稿，只改冲突相关内容。"
             if cap_repair:
                 approach += "确需补写因果或承接时，从同场景的重复介绍或反应腾出篇幅；不要新增独立冲突，不让正文越修越长。"
@@ -6034,10 +6009,10 @@ class Desk:
                            "必要时可以小幅跳时，用在场人物的行动和已发生的结果把主线收清。结尾无需留追更钩子。")
             prof = profiles.resolve_book_profile(p)
             ch_scene = profiles.infer_scene_type(chapter, prof)
-            length = f"正文目标约 {target} 字。"
+            length = f"正文目标约 {target} 字。" if rebuilding else KEEP_SCALE + "。"
             data = _writer_instructions(data, target)
             user=(plot.repair_notes(receipt,findings=plot.repair_findings(p,number,draft["body"],receipt))+approach+"\n"
-                  +profiles.prompt_profile_brief(p, number, ch_scene, stage="repair", include_length=not novel_serial)+"\n"
+                  +profiles.prompt_profile_brief(p, number, ch_scene, stage="repair", include_length=False)+"\n"
                   +profiles.prose_rules_text(p)+"\n"+ABILITY_DESIGN_RULE+"\n"+length
                   +"\n"+required_ending_rule(p)
                   +"\n只输出JSON：{\"body\":\"完整修订正文\"}\n作品资料：\n"+boxed(data))
@@ -6099,7 +6074,7 @@ class Desk:
 
         shorten_outlines(rows, request, lambda **details: self._diag(job, "outline_length_warning", **details))
 
-    def _suggest_duplicate_titles(self, chapters, added, key, model, thinking):
+    def _suggest_duplicate_titles(self, chapters, added, key, model, thinking, *, project=None):
         """Request optional titles before acquiring the lock used for chapter commits."""
         generated = [ch["number"] for ch in added]
         dup = generated_title_collisions(chapters, generated)
@@ -6107,7 +6082,7 @@ class Desk:
             return {}
         ids = {ch["number"] for ch in dup}
         used = [c["title"] for c in chapters if c.get("title") and c["number"] not in ids]
-        data = {"已有章名，不能复用": used[-80:],
+        data = {"章名风格": chapter_titles.style_context(project or {}), "已有章名，不能复用": used[-80:],
                 "要重取章名的章": [{"章": c["number"], "章纲": clip(c.get("outline", ""), 600),
                                 "旧名": c["title"]} for c in dup]}
         task = ("给下面这些章重新取章名。"+CHAPTER_TITLE_GUIDANCE+CHAPTER_TITLE_VARIETY_GUIDANCE+
@@ -6276,7 +6251,6 @@ class Desk:
                 failure = str(exc)
             mark[round_key] = attempt
             cand_words = count(cand_body) if cand_body else None
-            # Never reject a valid 2,150-word cut because of the old 2,600 target.
             overshot = cand_words is not None and (
                 (local_cut and cand_words < lo) or (local_add and cand_words > hi))
             if overshot:
@@ -6382,7 +6356,7 @@ class Desk:
                     self._diag(job,"compression_attempt",chapter=param,phase="compression",attempt=attempt+1,
                                code=code,error=error,source_words=source_words,result_words=actual,
                                min_words=lo,max_words=hi)
-            target = profiles.SERIAL_CHAPTER_TARGET
+            target = profiles.SERIAL_CHAPTER_FIT_TARGET
             need_memory = not self.plot_checks
             task = (f"这段正文实测 {source_words} 字。正文目标约 {target} 字（标点计入、空白不计），"
                     "逐场压缩说明和反复表达。"
@@ -6395,7 +6369,7 @@ class Desk:
                     "作者全书正文限制": prose_rules(p), "作者本章正文限制": prose_rules(ch)}
             shape = ({"body": "改写后的完整正文", "summary": "本章记忆", "continuity": "更新后的连续性账本"}
                      if need_memory else {"body": "改写后的完整正文"})
-            user = task + "\n输出 json 结构：" + boxed(shape) + "\n作品资料：\n" + boxed(data)
+            user = task + "\n输出 json 结构：" + boxed(shape) + "\n作品资料：\n" + boxed(_writer_instructions(data, target))
             try:
                 # Force thinking=False for mechanical compression: 2x faster, half cost, and avoids
                 # Gemini 4 Neon burning the entire maxOutputTokens budget on internal thoughts.
@@ -6718,8 +6692,10 @@ class Desk:
                     action=="complete_master" and timing_patch_only(p)):
                 task += ("\n规划少量贯穿全书的承诺。章内优先安排读者看得见的短期得失，"
                          "较大高潮拆成数次有进展的选择和结果，避免用多条隐性线索替代主角行动。")
-            if action in {"write","redraft","revise","polish","compress","outline","fill_outline","redraft_outline","length_replan"}:
-                prompt_data = prompt_data | {"目标正文字符": profiles.SERIAL_CHAPTER_TARGET}
+            prose_target = _prose_target(action)
+            length_task = action in BODY_ACTIONS or action in {"outline","fill_outline","redraft_outline","length_replan"}
+            if prose_target is not None:
+                prompt_data = prompt_data | {"目标正文字符": prose_target}
             if action=="revise" and "patches" in shape:
                 task+="\n只处理已勾选的意见。若只涉及用词或语气，保留同一段其余句子的原文。"
             if short_story.is_story(p) and action in {"write","redraft","revise","outline","fill_outline"}:
@@ -6738,8 +6714,7 @@ class Desk:
                     task+="\n"+rule
             if "主要角色动态人设卡" in prompt_data:
                 prompt_data["主要角色动态人设卡"] = prompt_data.pop("主要角色动态人设卡")
-            writer_notes = (chapter_length_notes(notes) if action in BODY_ACTIONS or action in
-                            {"outline","fill_outline","redraft_outline","length_replan"} else notes)
+            writer_notes = chapter_length_notes(notes, target=prose_target) if length_task else notes
             tail = "\n作者补充要求："+writer_notes if writer_notes.strip() else ""
             if action == serial_pacing.REVIEW:
                 tail += serial_stage_review.PACING_REVIEW_TAIL
@@ -6747,9 +6722,9 @@ class Desk:
                 tail += serial_pacing.prompt_tail(p,action,param)
                 if action=="fill_outline" and serial_pacing.needs_new_title(p, require_chapter(p,param)):
                     tail += CHAPTER_TITLE_GUIDANCE + CHAPTER_TITLE_VARIETY_GUIDANCE
-            if self.serial_length and action in BODY_ACTIONS:
-                prompt_data = _writer_instructions(prompt_data, profiles.SERIAL_CHAPTER_TARGET)
-                task = _SERIAL_LIMIT_NOTE.sub(f"正文目标约 {profiles.SERIAL_CHAPTER_TARGET} 字", task)
+            if length_task:
+                prompt_data = _writer_instructions(prompt_data, prose_target)
+                task = chapter_length_notes(task, target=prose_target)
             system = MARKER_RULES if marked else NARRATIVE_RULES
             if (action in MARKER_ACTIONS or action == "review") and "已验收剧情证据" in prompt_data:
                 user = chapter_message(system, task+format_block, prompt_data, tail)
@@ -6759,6 +6734,7 @@ class Desk:
                 user=("换卷后只补章名，保留新章纲。"+CHAPTER_TITLE_GUIDANCE+CHAPTER_TITLE_VARIETY_GUIDANCE
                       +'\n输出 json 结构：{"title":"新章名"}\n作品资料：\n'
                       +boxed({"章号":param,"新章纲":title_candidate["outline"],
+                              "章名风格":chapter_titles.style_context(p, require_chapter(p, param)),
                               "不可沿用的章名":[c["title"] for c in p["chapters"][max(0,param-11):param]]}))
                 limit=480
             review_route=getattr(self.provider,"full_review_requested",None)
@@ -6801,10 +6777,8 @@ class Desk:
                     required_str(val,"outline",5000)
                     heading=val.get("title")
                     used={chapter_title_key(c["title"]) for c in p["chapters"]}
-                    frequent=serial_stage_review.repeated_title_actions(p["chapters"][:param-1])
                     if (not isinstance(heading,str) or not 2<=len(heading.strip())<=22
                             or not chapter_title_key(heading) or chapter_title_key(heading) in used
-                            or (title_candidate is None and any(word in heading for word in frequent))
                             or re.search(r"[\r\n]|^\s*第[\d零一二三四五六七八九十百千]+章",heading)):
                         raise StepFailure("换卷补纲 JSON 字段 title 缺失、重复或格式无效。",
                                           charged,val if title_candidate is None else None,True)
@@ -6889,6 +6863,7 @@ class Desk:
                 sync_foreshadow(p)
         elif action=="outline":
             for c in result:
+                c["generated_title"] = c["title"]
                 c["serial_generated_outline"]=plot.sig(c["outline"])
                 if serial_pacing.running(p):
                     c["pacing_auto_outline"]=c["serial_generated_outline"]
@@ -6970,6 +6945,8 @@ class Desk:
                     invalidate_reviews(c)
                 c.update(result)
                 if action=="fill_outline":
+                    if "title" in result:
+                        c["generated_title"] = c["title"]
                     c["serial_generated_outline"]=plot.sig(c["outline"])
                     c.pop("pacing_replan_title",None)
                     if c.pop("pacing_replan", False) and "title" in result:
@@ -7078,6 +7055,8 @@ class Desk:
                     plot.revoke_legacy_freeze(c)
                 if not result.get("oversize_accepted"):
                     c.pop("oversize_accepted", None)
+                if action == "write" and not stage:
+                    chapter_titles.apply_after_pass(p, c, result)
                 c.update(result)
                 if "plot_audit" in result:
                     c.pop("plot_rejected",None)

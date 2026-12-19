@@ -40,10 +40,11 @@ PROSE_THRESHOLDS = {
 }
 
 SERIAL_CHAPTER_BAND = (1800, 2700)
-# Leave equal headroom for models that tend to undershoot or overshoot.
-SERIAL_CHAPTER_TARGET = sum(SERIAL_CHAPTER_BAND) // 2
-SERIAL_CHAPTER_FIT_TARGET = 2150
-SERIAL_EXPANSION_TARGET = 2000
+# Draft capacity, dedicated length correction and volume planning are independent.
+SERIAL_CHAPTER_TARGET = 1650
+SERIAL_POLISH_TARGET = sum(SERIAL_CHAPTER_BAND) // 2  # Only for manual wording polish.
+SERIAL_CHAPTER_FIT_TARGET = 2300
+SERIAL_EXPANSION_TARGET = 1850
 SERIAL_CHAPTER_PLANNING_SIZE = 2100
 
 
