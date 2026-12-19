@@ -117,6 +117,7 @@ SCHEMA_FIELDS = {"status","summary","progress","checks","facts","threads","preco
                  *("checks."+name for name in ("continuity","knowledge","causality","beats","progression","resolution"))}
 EVENT_FIELDS = set("""at version event message project_id task_id step phase operation model from_model to_model
     code chapter done total attempt delay_seconds elapsed_ms source_words result_words min_words max_words excess_words
+    target_words planned_words fit_mode edited_paragraphs
     candidate_saved can_resume detail error_type trace http_status advice retry_after_seconds cooldown_seconds
     fields rule trace_id job_id run_id step_id request_id attempt_id action_id display_name
     response_headers_ms first_content_ms stream_ms total_ms error_layer error_code bad_fields
@@ -265,6 +266,7 @@ def history_cursor(events):
 def event_row(event, *, project_id=None, task_id=None, step=None, chapter=None, phase=None, operation=None,
               done=None, total=None, attempt=None, delay_seconds=None, elapsed_ms=None, code=None, error=None,
               detail=None, source_words=None, result_words=None, min_words=None, max_words=None, excess_words=None,
+              target_words=None, planned_words=None, fit_mode=None, edited_paragraphs=None,
               candidate_saved=None, can_resume=None, model=None, from_model=None, to_model=None,
               at=None, include_trace=False, cooldown_seconds=None, blockers=None,
               action_id=None, display_name=None, trace_id=None, job_id=None, run_id=None, step_id=None,
@@ -332,9 +334,12 @@ def event_row(event, *, project_id=None, task_id=None, step=None, chapter=None, 
     for key,value in (("chapter",chapter),("done",done),("total",total),("attempt",attempt),
                       ("delay_seconds",delay_seconds),("elapsed_ms",elapsed_ms),("source_words",source_words),
                       ("result_words",result_words),("min_words",min_words),("max_words",max_words),
-                      ("excess_words",excess_words)):
+                      ("target_words",target_words),("planned_words",planned_words),
+                      ("edited_paragraphs",edited_paragraphs),("excess_words",excess_words)):
         if type(value) is int and value>=0:
             row[key]=value
+    if fit_mode in ("局部扩写","局部精简","整章扩写","整章精简"):
+        row["fit_mode"]=fit_mode
     for key,value in (("candidate_saved",candidate_saved),("can_resume",can_resume)):
         if type(value) is bool:
             row[key]=value
@@ -487,6 +492,16 @@ def _format_readable_line(row):
             scope = ""
         body_text = f"{scope}{row.get('message', ev)}"
     words = f" ({row['result_words']}字)" if row.get("result_words") else ""
+    if row.get("fit_mode") and all(k in row for k in ("attempt","target_words","planned_words","source_words")):
+        verb = "补写" if ev == "expansion_attempt" else "删减"
+        words = (f" · {row['fit_mode']} 第{row['attempt']}轮 · 原稿 {row['source_words']:,} 字"
+                 f" · 目标 {row['target_words']:,} 字 · 预计{verb} {row['planned_words']:,} 字")
+        if "result_words" in row:
+            diff = row['result_words'] - row['source_words']
+            words += f" · 结果 {row['result_words']:,} 字 · 实际{'增加' if diff>=0 else '减少'} {abs(diff):,} 字"
+        if "edited_paragraphs" in row:
+            words += f" · 调整 {row['edited_paragraphs']} 段"
+        words += " · 本轮未通过" if row.get("code") else " · 字数通过"
     model_tag = f" @{row['model']}" if row.get("model") else ""
     secs = f" [{row['elapsed_ms'] // 1000}s]" if row.get("elapsed_ms") else ""
     detail = f" — {row['detail']}" if row.get("detail") and row.get("detail") != body_text else ""

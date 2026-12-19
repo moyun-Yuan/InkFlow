@@ -235,11 +235,10 @@ def count(s):
 
 
 def expansion_gap(current_words, high):
-    return max(0, min(profiles.SERIAL_CHAPTER_FIT_TARGET, high) - current_words)
+    return max(0, min(profiles.SERIAL_EXPANSION_TARGET, high) - current_words)
 
 
-LOCAL_SHORTFALL = 180
-LOCAL_EXCESS = 300
+LOCAL_SHORTFALL = LOCAL_EXCESS = 300
 
 
 def _insertion_point(body):
@@ -270,8 +269,8 @@ def _insert_prose(body, addition):
 def merge_length_patches(body, patches, band, *, expanding):
     """Resolve every anchor against the same original before changing any text."""
     operation = "扩写" if expanding else "删减"
-    if not isinstance(patches, list) or not 1 <= len(patches) <= 8:
-        raise ValueError(f"{operation}须给出一至八处调整。")
+    if not isinstance(patches, list) or not 1 <= len(patches) <= max(3, len(_length_paragraphs(body))):
+        raise ValueError(f"{operation}调整数量无效。")
     if len(patches) > 3 and (expanding or not all(isinstance(r, dict) and "paragraph" in r for r in patches)):
         raise ValueError(f"{operation}须给出一至三处锚点。")
     edits = []
@@ -300,7 +299,7 @@ def merge_length_patches(body, patches, band, *, expanding):
         if not expanding and (count(after) >= count(anchor) or (after and after.splitlines() != [after])):
             raise ValueError("局部删减须缩短原句段并保留段落边界。")
         edits.append((start, start + len(anchor), after))
-    if sum(count(body[start:stop]) for start, stop, _ in edits) > count(body) / 2:
+    if any("paragraph" not in row for row in patches) and sum(count(body[start:stop]) for start, stop, _ in edits) > count(body) / 2:
         raise ValueError(f"锚点覆盖超过半章，须改用整章{operation}。")
     end = len(body)
     merged = body
@@ -1987,7 +1986,7 @@ def build_prompt(p, action, count_or_chapter, notes="", *, include_memory=True, 
                         ["本章章纲", "人物状态表（覆盖式，最新一次为准）", "全局最近有效连续性账本",
                          "本卷进度上限与已写进度", "锁定角色档案", "近期发展", "上一已写章末尾"])
         length = f"正文目标约 {target} 字（标点计入、空白不计）。"
-        scope = "按目标篇幅写完本章，"
+        scope = "动笔前在内部为主冲突、关键对白和章尾分配篇幅，接近目标时自然收束，不输出篇幅规划或字数统计。"
         task += (length +
              "内容必须完整：该写的场景、因果、对白和章尾钩子一个都不能少，结尾不得截断、不得含糊收场。"
               + scope + "避免用重复解释、空洞说教或无意义水字凑篇幅。\n"
@@ -2275,7 +2274,28 @@ def chapter_length_notes(notes, *, target=profiles.SERIAL_CHAPTER_TARGET):
     """Keep legacy chapter instructions from passing a second length target to the writer."""
     length = f"正文目标约 {target} 字"
     single = _CHAPTER_LENGTH_DIRECTIVE.sub(lambda m: f"{m[1]}{length}", notes)
-    return _AUDIT_BAND_IN_NOTE.sub(length, single)
+    return _SERIAL_LIMIT_NOTE.sub(length, _AUDIT_BAND_IN_NOTE.sub(length, single))
+
+
+# Remove length directives in legacy author instructions. Do not alter story facts.
+_SERIAL_LIMIT_NOTE = re.compile(
+    r"(?:正文|篇幅|字数|成稿|本章|每章|单章|验收|合格|允许|要求|控制|目标|限定|限制|范围|区间|上下限|在|为|须|应|需|约|[：: ])*"
+    r"(?:(?:1[,，]?800\s*字?\s*[-–—~～至到]\s*2[,，]?700)|"
+    r"(?:上限|下限|最多|最少|最低|最高|不超过|不少于|不得超过|不得低于|至少)\s*[为：: ]*\s*(?:1[,，]?800|2[,，]?700))"
+    r"\s*字"
+)
+
+
+def _writer_instructions(data, target):
+    """Clean only instructions, never rewrite the manuscript or serialized JSON."""
+    clean = dict(data)
+    for key in ("作者全书正文限制", "作者本章正文限制", "本章大纲", "本章章纲", "本次补充要求", "选题约束"):
+        value = clean.get(key)
+        if isinstance(value, dict) and isinstance(value.get("guidance"), str):
+            clean[key] = value | {"guidance": chapter_length_notes(value["guidance"], target=target)}
+        elif isinstance(value, str):
+            clean[key] = chapter_length_notes(value, target=target)
+    return clean
 
 
 def requested_chapter_words(notes, number):
@@ -5940,13 +5960,13 @@ class Desk:
             "一次处理全部漏标台词、误用人称，称呼或命令也要检查。不得改换原有姓名和物品名。"
             "把前文事实落实到行动，避免用新设定解释矛盾。只返回 JSON "
             '{"patches":[{"id":"P1","replacement":"该段替换后的完整正文"}]}。'
-            "\n作品资料：\n"+boxed({
+            "\n作品资料：\n"+boxed(_writer_instructions({
                 "章号":number,"章节标题":chapter["title"],**canon_context(p),"目标正文字符":profiles.SERIAL_CHAPTER_TARGET,
                 "选中段落":[{"id":span["id"],"原文":span["text"]} for span in spans],
                 "审核意见":findings,
                 **({"本次补充要求":notes,"保留事实":receipt["facts"]} if reader_target else {}),
                 "作者全书正文限制":prose_rules(p),"作者本章正文限制":prose_rules(chapter),
-            })
+            }, profiles.SERIAL_CHAPTER_TARGET))
         )
         value = self._plot_json(job,prompt,key,model,thinking,charges,lambda result:result,checkpointing=True)
         rows = value.get("patches") if isinstance(value,dict) else None
@@ -6015,6 +6035,7 @@ class Desk:
             prof = profiles.resolve_book_profile(p)
             ch_scene = profiles.infer_scene_type(chapter, prof)
             length = f"正文目标约 {target} 字。"
+            data = _writer_instructions(data, target)
             user=(plot.repair_notes(receipt,findings=plot.repair_findings(p,number,draft["body"],receipt))+approach+"\n"
                   +profiles.prompt_profile_brief(p, number, ch_scene, stage="repair", include_length=not novel_serial)+"\n"
                   +profiles.prose_rules_text(p)+"\n"+ABILITY_DESIGN_RULE+"\n"+length
@@ -6132,9 +6153,9 @@ class Desk:
                     on_candidate(res)
                 return res,False
             expanding = actual < lo
-            local_add = expanding and lo - actual <= LOCAL_SHORTFALL and not short_story.is_story(p)
-            local_cut = not expanding and actual - hi <= LOCAL_EXCESS and not short_story.is_story(p)
-            target = lo + 80 if local_add else hi - 100 if local_cut else profiles.SERIAL_CHAPTER_FIT_TARGET
+            local_add = expanding and lo - actual <= LOCAL_SHORTFALL
+            local_cut = not expanding and actual - hi <= LOCAL_EXCESS
+            target = profiles.SERIAL_EXPANSION_TARGET if expanding else profiles.SERIAL_CHAPTER_FIT_TARGET
             limit = 3 if expanding else 2
             round_key = "expansion_attempts" if expanding else "compression_attempts"
             attempt = mark.get(round_key, 0) + 1
@@ -6149,66 +6170,61 @@ class Desk:
             if local_add:
                 mark["local_add_tried"] = True
             excess = max(0, actual - hi)
-            use_patches = local_cut or (not local_add and attempt < limit and not mark.get("no_improvement"))
+            local = local_add or local_cut
+            mode = ("局部" if local else "整章") + ("扩写" if expanding else "精简")
+            delta = expansion_gap(actual, hi) if expanding else actual - target
+            if job is not None:
+                job["message"] = (f"第{number}章 · {mode} · 第{attempt}/{limit}轮 · 当前 {actual:,} 字 · "
+                                  f"验收 {lo:,}–{hi:,} 字 · 目标 {target:,} 字 · "
+                                  f"预计{'补写' if expanding else '删减'} {delta:,} 字")
             extra = {}
             shape = {"body":"调整后的整章正文"}
             if expanding:
                 event = "expansion_attempt"
                 self.provider.operation("补足正文")
-                if artifact:
-                    job["message"] = f"第{number}章候选稿偏短，正在扩写。"
-                gap = target - actual if local_add else expansion_gap(actual, hi)
-                use_patches = use_patches and 2 * (lo - actual) <= actual and not mark.get("full_expansion")
                 guidance = (
-                    f"当前实测 {actual:,} 字。本章目标约 {target:,} 字，请净增约 {gap:,} 字。"
-                    "标点计入，空白不计。补写具体行动、交锋或直接后果。用短段落，换人说话另起一段，不复写原句。"
-                    "保留推动剧情的关键事实、决定、对白、顺序、人物视角和结尾钩子。"
+                    f"当前实测 {actual:,} 字。本章目标约 {target:,} 字，请净增约 {delta:,} 字。"
+                    "标点计入，空白不计。补写关键动作、人物交锋、决策动机、情绪变化或直接后果。"
+                    "保留事实、顺序、人物视角和结尾钩子。不复述事件、不新增支线、不提前推进后续章节。"
                 )
-                if use_patches:
-                    guidance += "replacement 填写扩充后的完整句段。"
                 if local_add:
                     pivot = _insertion_point(current)
                     extra = {"补写位置前文":current[:pivot][-180:], "补写位置后文":current[pivot:][:180]}
-                    guidance += (f"只差 {lo-actual} 字。只返回一段衔接指定位置前后的新增正文 addition，"
-                                 "不抄前后文，不输出整章，不重复事件或新增支线。由程序插入。")
+                    guidance += "只返回衔接指定位置前后的新增正文 addition，不抄前后文，不输出整章。由程序插入。"
                     shape = {"addition":"只填新增的正文"}
             else:
-                cut = max(100, actual - target)
                 event = "compression_attempt"
                 self.provider.operation("调整正文")
                 guidance = (
-                    f"原稿共 {actual:,} 字。"
-                    f"请在原稿基础上直接删减冗余描写、重复铺垫与拖沓过渡约 {cut:,} 字，"
-                    f"将成稿调整到约 {target:,} 字。"
-                    "完整保留核心冲突、人物对白、爽点兑现与章尾钩子。标点计入，空白不计。"
+                    f"原稿共 {actual:,} 字。请在原稿基础上净删减约 {delta:,} 字，将成稿调整到约 {target:,} 字。"
+                    "先删重复表达、赘词和拖沓过渡，再精简重复心理、环境和动作已体现的解释。"
+                    "完整保留核心冲突、人物对白、爽点兑现与章尾钩子，保护伏笔、因果、关键数字和文风。"
+                    "标点计入，空白不计。"
                 )
-                if use_patches:
-                    guidance += "只选冗余句段，replacement 填写删减后的文字，整段删除时填空字符串。"
-            paragraphs = _length_paragraphs(current) if local_cut else []
-            if len(paragraphs) >= 3:
-                extra = {"可删减段号与原文开头": {str(i):row.group()[:24] for i,row in enumerate(paragraphs,1)},
-                         "各段当前字数": [count(row.group()) for row in paragraphs]}
-                guidance += ("按段号选择一至八段，paragraph 用整数，保留原意，删足后就停。"
-                             "仅输出选中段落的 patches，不要复述原文，不要重写整章。")
-                shape = {"patches":[{"paragraph":1, "replacement":"该段精简后的正文"}]}
-            elif use_patches:
-                guidance += ("选一至三处互不重叠的句段，anchor 逐字摘取原稿中仅出现一次的原句或整段，"
-                             "其余文字由程序原样保留。")
-                shape = {"patches":[{"anchor":"原稿中的唯一原句或段落","replacement":"该处调整后的文字"}]}
-            elif not local_add:
-                guidance += "请基于原稿返回调整后的整章正文。"
+                if local_cut:
+                    paragraphs = _length_paragraphs(current)
+                    extra = {"可删减段号与原文开头": {str(i):row.group()[:24] for i,row in enumerate(paragraphs,1)},
+                             "各段当前字数": [count(row.group()) for row in paragraphs]}
+                    guidance += ("只输出需精简的段落 patches。paragraph 为原稿段号整数，每段至多一次。"
+                                 "replacement 填该段精简后的完整单段文字，仅完全冗余的段落可填空字符串。"
+                                 "不抄原文，不重写整章，删足后即停。")
+                    shape = {"patches":[{"paragraph":1, "replacement":"该段精简后的正文"}]}
+            if not local:
+                guidance += "返回调整后的完整章节正文，保留事件顺序和文风，不写摘要，不截断章尾。"
             if mark.get("correction"):
-                guidance += "上轮调整未采用。" + mark["correction"]
-            task=f"【调整连载章节字数·第{attempt}/{limit}轮】{guidance}"
+                guidance += "上轮调整未采用。" + ("调整过量，请控制本次净变化。" if "调整过量" in mark["correction"]
+                                           else "避免连片重复。" if "连片重复" in mark["correction"]
+                                           else "请严格按本轮结构返回有效正文。")
+            task=f"【调整连载章节字数·第{attempt}/{limit}轮】{mode}。{guidance}"
             data={"章号":number,"本章大纲":chapter["outline"],"候选正文":current,"目标正文字符":target,
                   "作者全书正文限制":prose_rules(p),"作者本章正文限制":prose_rules(chapter),
                   "本次补充要求":chapter_length_notes(notes, target=target)} | extra | canon_context(p)
-            user=task+"\n输出 json 结构："+boxed(shape)+"\n作品资料：\n"+boxed(data)
+            user=task+"\n输出 json 结构："+boxed(shape)+"\n作品资料：\n"+boxed(_writer_instructions(data, target))
             result, cand_body, failure, merged = None, None, None, None
             try:
                 raw,reason,usage=self.provider.complete(key=key,model=model,system=NARRATIVE_RULES,user=user,
                                                          thinking=False,structured=True,
-                                                         max_tokens=900 if local_add else 2400 if local_cut else 10000,
+                                                         max_tokens=1000 if local_add and delta<=400 else 1800 if local_add else 4800 if local_cut else 10000,
                                                          prefer_utility=True)
                 if charges is not None and self.track_usage:
                     actual_model = getattr(self.provider, "active_model_name", lambda: "")() or model
@@ -6221,9 +6237,14 @@ class Desk:
                 if local_add and "addition" in parsed:
                     merged = _insert_prose(current, parsed["addition"])
                     parsed = {"body":merged}
-                elif (use_patches or local_add) and ("patches" in parsed or "body" not in parsed):
-                    merged = merge_length_patches(current, parsed.get("patches"), (lo, hi), expanding=expanding)
-                    parsed = {"body":merged}
+                elif local_cut and "patches" in parsed:
+                    patches = parsed["patches"]
+                    if not isinstance(patches, list) or not all(isinstance(row,dict) and "paragraph" in row for row in patches):
+                        raise ValueError("局部精简须按段号修改。")
+                    merged = merge_length_patches(current, patches, (lo, hi), expanding=False)
+                    parsed = {"body":compact_prose(merged)}
+                elif "body" not in parsed:
+                    raise ValueError(f"{mode}返回格式无效。")
                 try:
                     result=apply_result(p,action,number,parsed,True,notes=notes,serial_length=True)
                     cand_body=result["body"]
@@ -6233,7 +6254,7 @@ class Desk:
                     if cand_body != compact_prose(merged):
                         result, cand_body = None, None
                         raise ValueError("局部调整未通过正文清理校验。")
-                    cand_body = merged
+                    cand_body = compact_prose(merged) if local_cut else merged
                     if result:
                         result["body"] = cand_body
                 if cand_body and expanding:
@@ -6253,16 +6274,11 @@ class Desk:
                 failure = str(exc)
             except (ValueError,TypeError) as exc:
                 failure = str(exc)
-            if expanding and use_patches and failure:
-                mark["full_expansion"] = True
             mark[round_key] = attempt
             cand_words = count(cand_body) if cand_body else None
-            # A superficially valid length can still destroy a third of a good draft.
-            # Reject excessive changes before ranking candidates or switching direction.
+            # Never reject a valid 2,150-word cut because of the old 2,600 target.
             overshot = cand_words is not None and (
-                (local_cut and cand_words < hi - 300) or
-                (local_add and cand_words > lo + 400 and not (
-                    merged is not None and cand_words <= hi and cand_words-actual <= 750)))
+                (local_cut and cand_words < lo) or (local_add and cand_words > hi))
             if overshot:
                 result = None
                 failure = f"篇幅调整过量，实测 {cand_words:,} 字。请按指定位置和净变化字数微调。"
@@ -6273,12 +6289,17 @@ class Desk:
             if job is not None:
                 if result and job.get("state")=="running":
                     job.pop("error_info",None)
+                if result:
+                    job["message"] = (f"第{number}章 · {mode}通过 · {actual:,} → {cand_words:,} 字 · "
+                                      f"实际{'补写' if expanding else '删减'} {abs(cand_words-actual):,} 字")
                 reason=("output_shape" if failure and not overshot else "length_out_of_range" if not result else None)
                 detail=(failure[:180] if failure else
                         f"调整后 {cand_words:,} 字，仍差 {_dist(cand_words):,} 字达到范围。" if cand_words and not result else None)
                 self._diag(job,event,chapter=number,phase="length_fit",attempt=attempt,
                            code=reason,detail=detail,
                            source_words=actual,result_words=cand_words,min_words=lo,max_words=hi,
+                           target_words=target, planned_words=delta, fit_mode=mode,
+                           edited_paragraphs=len(patches) if local_cut and merged is not None else None,
                            excess_words=excess if not expanding else None,error=failure)
             improved = False
             moved_closer = False
@@ -6292,16 +6313,16 @@ class Desk:
                 if candidate_hash in seen:
                     mark["stop_reason"] = "repeated_candidate"
                 seen.add(candidate_hash)
-                crossed = not overshot and (cand_words > hi if expanding else cand_words < lo)
+                # A rejected local overcorrection still counts as the second reversal.
+                crossed = (not overshot or bool(mark.get("direction_changes"))) and (
+                    cand_words > hi if expanding else cand_words < lo)
                 if crossed:
                     mark["direction_changes"] = mark.get("direction_changes", 0) + 1
                     if mark["direction_changes"] >= 2:
                         mark.setdefault("stop_reason", "oscillation")
                 moved_closer = not overshot and distance < _dist(actual)
                 mark["indexed_progress"] = local_cut and merged is not None and moved_closer
-                # Keep an insufficient compression patch as a candidate, but
-                # run the whole-chapter fallback against the unpatched source.
-                if crossed or (moved_closer and (expanding or local_cut or merged is None)):
+                if not overshot and (crossed or moved_closer):
                     current = cand_body
             # One first crossing gets a chance in the other direction, even if
             # a malformed patch preceded it. A second crossing still stops.
@@ -6726,6 +6747,9 @@ class Desk:
                 tail += serial_pacing.prompt_tail(p,action,param)
                 if action=="fill_outline" and serial_pacing.needs_new_title(p, require_chapter(p,param)):
                     tail += CHAPTER_TITLE_GUIDANCE + CHAPTER_TITLE_VARIETY_GUIDANCE
+            if self.serial_length and action in BODY_ACTIONS:
+                prompt_data = _writer_instructions(prompt_data, profiles.SERIAL_CHAPTER_TARGET)
+                task = _SERIAL_LIMIT_NOTE.sub(f"正文目标约 {profiles.SERIAL_CHAPTER_TARGET} 字", task)
             system = MARKER_RULES if marked else NARRATIVE_RULES
             if (action in MARKER_ACTIONS or action == "review") and "已验收剧情证据" in prompt_data:
                 user = chapter_message(system, task+format_block, prompt_data, tail)

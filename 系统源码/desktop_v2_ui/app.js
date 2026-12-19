@@ -4751,7 +4751,14 @@ function diagnosticEvent(row, showTrace = false) {
     const timings = [["响应头",row.response_headers_ms],["首段正文",row.first_content_ms],
         ["流式传输",row.stream_ms],["总耗时",row.total_ms]];
     const metrics = [
+        row.fit_mode || "",
+        !row.fit_mode || row.min_words == null || row.max_words == null ? "" : "验收 " + format(row.min_words) + "–" + format(row.max_words) + " 字",
         row.source_words == null ? "" : "输入 " + format(row.source_words) + " 字",
+        row.target_words == null ? "" : "目标 " + format(row.target_words) + " 字",
+        row.planned_words == null ? "" : (row.event === "expansion_attempt" ? "预计补写 " : "预计删减 ") + format(row.planned_words) + " 字",
+        !row.fit_mode || row.result_words == null ? "" : (row.result_words >= row.source_words ? "实际增加 " : "实际减少 ") + format(Math.abs(row.result_words - row.source_words)) + " 字",
+        row.edited_paragraphs == null ? "" : "调整 " + format(row.edited_paragraphs) + " 段",
+        row.fit_mode ? (row.code ? "本轮未通过" : "字数通过") : "",
         row.result_words == null ? "" : "结果 " + format(row.result_words) + " 字",
         row.elapsed_ms == null ? "" : "耗时 " + scoreFormat.format(row.elapsed_ms / 1000) + " 秒",
         row.delay_seconds == null ? "" : format(row.delay_seconds) + " 秒后重试",
